@@ -6,10 +6,17 @@ import '../widgets/eco_line_chart.dart';
 import '../widgets/status_badge.dart';
 import 'notifications_screen.dart';
 
-class RoomDetailScreen extends StatelessWidget {
+class RoomDetailScreen extends StatefulWidget {
   final String roomId;
 
   const RoomDetailScreen({super.key, required this.roomId});
+
+  @override
+  State<RoomDetailScreen> createState() => _RoomDetailScreenState();
+}
+
+class _RoomDetailScreenState extends State<RoomDetailScreen> {
+  bool _isMonthlyView = false;
 
   String _formatRupiah(int amount) {
     final s = amount.toString();
@@ -26,10 +33,12 @@ class RoomDetailScreen extends StatelessWidget {
     final state = AppStateProvider.of(context);
     double minT = room.minTempThreshold;
     double maxT = room.maxTempThreshold;
+    double maxEnergy = room.maxDailyEnergyKwh;
 
     showModalBottomSheet(
       context: context,
       backgroundColor: context.cardColor,
+      isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
       ),
@@ -54,7 +63,7 @@ class RoomDetailScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 16),
                   Text(
-                    'Ubah Ambang Suhu — ${room.name}',
+                    'Ubah Ambang Boros & Suhu — ${room.name}',
                     style: TextStyle(
                       fontSize: 17,
                       fontWeight: FontWeight.w800,
@@ -63,7 +72,7 @@ class RoomDetailScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'Atur rentang suhu optimal untuk pemicu notifikasi otomatis.',
+                    'Atur batas kuota listrik harian (indikator dikatakan boros) serta rentang suhu ruangan.',
                     style: TextStyle(fontSize: 12.5, color: context.textMuted),
                   ),
                   const SizedBox(height: 18),
@@ -71,14 +80,44 @@ class RoomDetailScreen extends StatelessWidget {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text(
-                        'Batas Minimum: ${minT.round()}°C',
+                        'Batas Boros Listrik Harian:',
                         style: TextStyle(
                           fontWeight: FontWeight.w700,
                           color: context.textPrimary,
                         ),
                       ),
                       Text(
-                        'Batas Maksimum: ${maxT.round()}°C',
+                        '${maxEnergy.toStringAsFixed(0)} kWh/hari (${(maxEnergy * 30).toStringAsFixed(0)} kWh/bln)',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.tealPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
+                  Slider(
+                    value: maxEnergy,
+                    min: 8,
+                    max: 30,
+                    divisions: 22,
+                    activeColor: AppColors.tealPrimary,
+                    onChanged: (v) {
+                      setModalState(() => maxEnergy = v);
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'Batas Suhu Min: ${minT.round()}°C',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: context.textPrimary,
+                        ),
+                      ),
+                      Text(
+                        'Batas Suhu Maks: ${maxT.round()}°C',
                         style: const TextStyle(
                           fontWeight: FontWeight.w700,
                           color: AppColors.tealPrimary,
@@ -105,12 +144,17 @@ class RoomDetailScreen extends StatelessWidget {
                     height: 50,
                     child: ElevatedButton(
                       onPressed: () {
-                        state.updateRoomThreshold(room.id, minT, maxT);
+                        state.updateRoomThreshold(
+                          room.id,
+                          minT,
+                          maxT,
+                          maxDailyEnergyKwh: maxEnergy,
+                        );
                         Navigator.pop(ctx);
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
                             content: Text(
-                              'Ambang suhu ${room.name} diperbarui: ${minT.round()}°C - ${maxT.round()}°C',
+                              'Ambang ${room.name} diperbarui: Boros > ${maxEnergy.round()} kWh/hari, Suhu ${minT.round()}°C - ${maxT.round()}°C',
                             ),
                           ),
                         );
@@ -138,9 +182,21 @@ class RoomDetailScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final state = AppStateProvider.of(context);
-    final room = state.getRoomById(roomId);
-    final isAboveThreshold = room.temperature > room.maxTempThreshold;
+    final room = state.getRoomById(widget.roomId);
+    final isAboveTemp = room.temperature > room.maxTempThreshold;
+    final isBoros = room.isEnergyBoros;
     final tempProgress = ((room.temperature - 16) / 20).clamp(0.1, 1.0);
+
+    final shownKwh = _isMonthlyView
+        ? room.monthlyEnergyKwh
+            .toStringAsFixed(0)
+        : room.energyKwh.toStringAsFixed(1).replaceAll('.', ',');
+    final shownQuota = _isMonthlyView
+        ? '${room.maxMonthlyEnergyKwh.toStringAsFixed(0)} kWh/bln'
+        : '${room.maxDailyEnergyKwh.toStringAsFixed(0)} kWh/hari';
+    final shownCost = _isMonthlyView
+        ? _formatRupiah(room.monthlyEnergyCostRp)
+        : _formatRupiah(room.energyCostRp);
 
     return Scaffold(
       backgroundColor: context.bgColor,
@@ -240,7 +296,8 @@ class RoomDetailScreen extends StatelessWidget {
                           width: 30,
                           height: 30,
                           decoration: BoxDecoration(
-                            color: AppColors.tealPrimary.withValues(alpha: 0.25),
+                            color:
+                                AppColors.tealPrimary.withValues(alpha: 0.25),
                             borderRadius: BorderRadius.circular(8),
                           ),
                           child: const Icon(
@@ -262,6 +319,319 @@ class RoomDetailScreen extends StatelessWidget {
                           ),
                         ),
                       ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            const SizedBox(height: 14),
+
+            // Penggunaan Energi (Per Hari & Per Bulan) + Indikator Dikatakan Boros
+            Container(
+              padding: const EdgeInsets.all(18),
+              decoration: ecoCardDecoration(context, radius: 24),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'Pemakaian Listrik',
+                        style: TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w800,
+                          color: context.textPrimary,
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.all(3),
+                        decoration: BoxDecoration(
+                          color: context.softSurface,
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                        child: Row(
+                          children: [
+                            _DetailPeriodBtn(
+                              label: 'Per Hari',
+                              selected: !_isMonthlyView,
+                              onTap: () =>
+                                  setState(() => _isMonthlyView = false),
+                            ),
+                            _DetailPeriodBtn(
+                              label: 'Per Bulan',
+                              selected: _isMonthlyView,
+                              onTap: () =>
+                                  setState(() => _isMonthlyView = true),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: context.softSurface,
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _isMonthlyView
+                                    ? 'Konsumsi Bulan Ini'
+                                    : 'Konsumsi Hari Ini',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: context.textMuted,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.baseline,
+                                textBaseline: TextBaseline.alphabetic,
+                                children: [
+                                  Text(
+                                    shownKwh,
+                                    style: TextStyle(
+                                      fontSize: 22,
+                                      fontWeight: FontWeight.w800,
+                                      color: context.textPrimary,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    'kWh',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: context.textMuted,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                'Biaya: $shownCost',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: context.textSecondary,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                _isMonthlyView
+                                    ? 'Rerata harian: ${room.energyKwh.toStringAsFixed(1)} kWh'
+                                    : 'Est. bulanan: ${room.monthlyEnergyKwh.toStringAsFixed(0)} kWh',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  color: context.textMuted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: context.softSurface,
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Indikator Status Boros',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: context.textMuted,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.baseline,
+                                textBaseline: TextBaseline.alphabetic,
+                                children: [
+                                  Text(
+                                    '${room.efficiencyScore}',
+                                    style: TextStyle(
+                                      fontSize: 22,
+                                      fontWeight: FontWeight.w800,
+                                      color: context.textPrimary,
+                                    ),
+                                  ),
+                                  Text(
+                                    ' / 100',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: context.textMuted,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              StatusPill(
+                                text: isBoros
+                                    ? 'Boros Energi (+${room.overLimitPercent}%)'
+                                    : 'Efisien / Hemat',
+                                backgroundColor: isBoros
+                                    ? AppColors.navyDark
+                                    : AppColors.tealPrimary,
+                                textColor: Colors.white,
+                                fontSize: 10,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 9,
+                                  vertical: 3,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Batas: $shownQuota',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  color: context.textMuted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  // Detail Indikator Dikatakan Boros Box
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: context.softSurface,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              'Indikator Dikatakan Boros:',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: context.textPrimary,
+                              ),
+                            ),
+                            Text(
+                              '${room.energyKwh.toStringAsFixed(1)} / ${room.maxDailyEnergyKwh.toStringAsFixed(0)} kWh',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
+                                color: isBoros
+                                    ? AppColors.danger
+                                    : AppColors.tealPrimary,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(6),
+                          child: LinearProgressIndicator(
+                            value: (room.energyKwh /
+                                    (room.maxDailyEnergyKwh * 1.4))
+                                .clamp(0.1, 1.0),
+                            minHeight: 7,
+                            backgroundColor: context.cardColor,
+                            valueColor: AlwaysStoppedAnimation(
+                              isBoros
+                                  ? AppColors.navyDark
+                                  : AppColors.tealPrimary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          '• ${room.borosReason}\n'
+                          '• Dikategorikan BOROS apabila pemakaian > ${room.maxDailyEnergyKwh.toStringAsFixed(0)} kWh/hari (${room.maxMonthlyEnergyKwh.toStringAsFixed(0)} kWh/bln) atau AC/Lampu menyala tanpa aktivitas.',
+                          style: TextStyle(
+                            fontSize: 11,
+                            height: 1.4,
+                            color: context.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'STATUS PERANGKAT',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.8,
+                      color: context.textMuted,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  ...room.devices.map(
+                    (dev) => Container(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 11,
+                      ),
+                      decoration: BoxDecoration(
+                        color: context.softSurface,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(dev.icon, size: 18, color: context.textPrimary),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              dev.name,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: context.textPrimary,
+                              ),
+                            ),
+                          ),
+                          if (dev.detail != null) ...[
+                            Text(
+                              dev.detail!,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: context.textMuted,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                          ],
+                          StatusPill(
+                            text: dev.badgeText,
+                            backgroundColor: dev.isDarkBadge
+                                ? AppColors.navyDark
+                                : const Color(0xFFD9EEFF),
+                            textColor: dev.isDarkBadge
+                                ? Colors.white
+                                : AppColors.tealDark,
+                            fontSize: 10,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 4,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ],
@@ -299,13 +669,12 @@ class RoomDetailScreen extends StatelessWidget {
                         ],
                       ),
                       StatusPill(
-                        text: isAboveThreshold ? 'Di Atas Ambang' : 'Optimal',
-                        backgroundColor: isAboveThreshold
+                        text: isAboveTemp ? 'Di Atas Ambang' : 'Optimal',
+                        backgroundColor: isAboveTemp
                             ? AppColors.navyDark
                             : AppColors.cyanSoft,
-                        textColor: isAboveThreshold
-                            ? Colors.white
-                            : AppColors.tealDark,
+                        textColor:
+                            isAboveTemp ? Colors.white : AppColors.tealDark,
                         fontSize: 10.5,
                       ),
                     ],
@@ -560,232 +929,6 @@ class RoomDetailScreen extends StatelessWidget {
 
             const SizedBox(height: 14),
 
-            // Penggunaan Energi & Status Perangkat
-            Container(
-              padding: const EdgeInsets.all(18),
-              decoration: ecoCardDecoration(context, radius: 24),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        'Penggunaan Energi',
-                        style: TextStyle(
-                          fontSize: 15.5,
-                          fontWeight: FontWeight.w800,
-                          color: context.textPrimary,
-                        ),
-                      ),
-                      Row(
-                        children: [
-                          Icon(
-                            Icons.bolt_rounded,
-                            size: 14,
-                            color: context.textMuted,
-                          ),
-                          const SizedBox(width: 3),
-                          Text(
-                            'Akumulasi Real-Time',
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: context.textMuted,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Container(
-                          padding: const EdgeInsets.all(14),
-                          decoration: BoxDecoration(
-                            color: context.softSurface,
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Konsumsi Hari Ini',
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  color: context.textMuted,
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              Row(
-                                crossAxisAlignment: CrossAxisAlignment.baseline,
-                                textBaseline: TextBaseline.alphabetic,
-                                children: [
-                                  Text(
-                                    room.energyKwh
-                                        .toStringAsFixed(1)
-                                        .replaceAll('.', ','),
-                                    style: TextStyle(
-                                      fontSize: 22,
-                                      fontWeight: FontWeight.w800,
-                                      color: context.textPrimary,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    'kWh',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: context.textMuted,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                'Biaya: ${_formatRupiah(room.energyCostRp)}',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: context.textMuted,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Container(
-                          padding: const EdgeInsets.all(14),
-                          decoration: BoxDecoration(
-                            color: context.softSurface,
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Skor Efisiensi Ruangan',
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  color: context.textMuted,
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              Row(
-                                crossAxisAlignment: CrossAxisAlignment.baseline,
-                                textBaseline: TextBaseline.alphabetic,
-                                children: [
-                                  Text(
-                                    '${room.efficiencyScore}',
-                                    style: TextStyle(
-                                      fontSize: 22,
-                                      fontWeight: FontWeight.w800,
-                                      color: context.textPrimary,
-                                    ),
-                                  ),
-                                  Text(
-                                    ' / 100',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: context.textMuted,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 6),
-                              StatusPill(
-                                text: room.efficiencyScore < 75
-                                    ? 'Boros Energi'
-                                    : 'Efisien',
-                                backgroundColor: room.efficiencyScore < 75
-                                    ? AppColors.navyDark
-                                    : AppColors.tealPrimary,
-                                textColor: Colors.white,
-                                fontSize: 10,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 9,
-                                  vertical: 3,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    'STATUS PERANGKAT',
-                    style: TextStyle(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0.8,
-                      color: context.textMuted,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  ...room.devices.map(
-                    (dev) => Container(
-                      margin: const EdgeInsets.only(bottom: 8),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 11,
-                      ),
-                      decoration: BoxDecoration(
-                        color: context.softSurface,
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(dev.icon, size: 18, color: context.textPrimary),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              dev.name,
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                                color: context.textPrimary,
-                              ),
-                            ),
-                          ),
-                          if (dev.detail != null) ...[
-                            Text(
-                              dev.detail!,
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                color: context.textMuted,
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                          ],
-                          StatusPill(
-                            text: dev.badgeText,
-                            backgroundColor: dev.isDarkBadge
-                                ? AppColors.navyDark
-                                : const Color(0xFFD9EEFF),
-                            textColor: dev.isDarkBadge
-                                ? Colors.white
-                                : AppColors.tealDark,
-                            fontSize: 10,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 9,
-                              vertical: 4,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-            const SizedBox(height: 14),
-
             // Aktivitas Terkini Timeline
             Container(
               padding: const EdgeInsets.all(18),
@@ -906,7 +1049,7 @@ class RoomDetailScreen extends StatelessWidget {
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
                       content: Text(
-                        'Rekomendasi Eco-Mode diterapkan pada ${room.name} (Target AC 24°C).',
+                        'Rekomendasi Eco-Mode diterapkan pada ${room.name} (Target AC 24°C & hemat daya).',
                       ),
                     ),
                   );
@@ -939,7 +1082,7 @@ class RoomDetailScreen extends StatelessWidget {
                   size: 19,
                 ),
                 label: Text(
-                  'Ubah Ambang Ruang Ini',
+                  'Ubah Ambang Boros & Suhu Ruang Ini',
                   style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w700,
@@ -954,6 +1097,40 @@ class RoomDetailScreen extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _DetailPeriodBtn extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _DetailPeriodBtn({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: selected ? AppColors.navyDark : Colors.transparent,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            color: selected ? Colors.white : context.textSecondary,
+          ),
         ),
       ),
     );

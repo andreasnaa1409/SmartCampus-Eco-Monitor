@@ -49,10 +49,14 @@ class RoomModel {
   final int lightLux;
   final double energyKwh;
   final int energyCostRp;
+  final double maxDailyEnergyKwh;
+  final double monthlyEnergyKwh;
+  final int monthlyEnergyCostRp;
   final int efficiencyScore;
   final String alertSummary;
   final String metricHighlight;
   final String issueDetail;
+  final String borosReason;
   final IconData icon;
   final List<double> hourlyTemp24h;
   final List<DeviceStatus> devices;
@@ -73,30 +77,56 @@ class RoomModel {
     required this.lightLux,
     required this.energyKwh,
     required this.energyCostRp,
+    required this.maxDailyEnergyKwh,
+    required this.monthlyEnergyKwh,
+    required this.monthlyEnergyCostRp,
     required this.efficiencyScore,
     required this.alertSummary,
     required this.metricHighlight,
     required this.issueDetail,
+    required this.borosReason,
     required this.icon,
     required this.hourlyTemp24h,
     required this.devices,
     required this.activities,
   });
 
+  bool get isEnergyBoros =>
+      energyKwh > maxDailyEnergyKwh || status == RoomStatus.boros;
+
+  double get maxMonthlyEnergyKwh => maxDailyEnergyKwh * 30;
+
+  double get dailyEnergyRatio =>
+      (energyKwh / maxDailyEnergyKwh).clamp(0.0, 1.5);
+
+  int get overLimitPercent {
+    if (energyKwh <= maxDailyEnergyKwh) return 0;
+    return (((energyKwh - maxDailyEnergyKwh) / maxDailyEnergyKwh) * 100)
+        .round();
+  }
+
   RoomModel copyWith({
     double? minTempThreshold,
     double? maxTempThreshold,
+    double? maxDailyEnergyKwh,
     double? targetTemp,
     RoomStatus? status,
     double? temperature,
   }) {
+    final nextMaxEnergy = maxDailyEnergyKwh ?? this.maxDailyEnergyKwh;
+    final nextStatus = status ??
+        (energyKwh > nextMaxEnergy
+            ? RoomStatus.boros
+            : (this.status == RoomStatus.boros
+                ? RoomStatus.normal
+                : this.status));
     return RoomModel(
       id: id,
       name: name,
       building: building,
       floor: floor,
       capacity: capacity,
-      status: status ?? this.status,
+      status: nextStatus,
       temperature: temperature ?? this.temperature,
       minTempThreshold: minTempThreshold ?? this.minTempThreshold,
       maxTempThreshold: maxTempThreshold ?? this.maxTempThreshold,
@@ -105,10 +135,14 @@ class RoomModel {
       lightLux: lightLux,
       energyKwh: energyKwh,
       energyCostRp: energyCostRp,
+      maxDailyEnergyKwh: nextMaxEnergy,
+      monthlyEnergyKwh: monthlyEnergyKwh,
+      monthlyEnergyCostRp: monthlyEnergyCostRp,
       efficiencyScore: efficiencyScore,
       alertSummary: alertSummary,
       metricHighlight: metricHighlight,
       issueDetail: issueDetail,
+      borosReason: borosReason,
       icon: icon,
       hourlyTemp24h: hourlyTemp24h,
       devices: devices,
@@ -225,6 +259,13 @@ class AppState extends ChangeNotifier {
   List<RoomModel> get rooms => _rooms;
   List<NotificationItem> get notifications => _notifications;
 
+  /// Rooms sorted by electricity consumption (highest kWh first)
+  List<RoomModel> get roomsSortedByEnergy {
+    final copy = List<RoomModel>.from(_rooms);
+    copy.sort((a, b) => b.energyKwh.compareTo(a.energyKwh));
+    return copy;
+  }
+
   int get unreadNotificationCount =>
       _notifications.where((n) => n.isUnread).length;
 
@@ -265,10 +306,19 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  void updateRoomThreshold(String roomId, double minT, double maxT) {
+  void updateRoomThreshold(
+    String roomId,
+    double minT,
+    double maxT, {
+    double? maxDailyEnergyKwh,
+  }) {
     _rooms = _rooms
         .map((r) => r.id == roomId
-            ? r.copyWith(minTempThreshold: minT, maxTempThreshold: maxT)
+            ? r.copyWith(
+                minTempThreshold: minT,
+                maxTempThreshold: maxT,
+                maxDailyEnergyKwh: maxDailyEnergyKwh,
+              )
             : r)
         .toList();
     notifyListeners();
